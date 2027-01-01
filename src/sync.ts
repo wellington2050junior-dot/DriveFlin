@@ -87,8 +87,7 @@ async function syncMixedMediaTree(env: any, gdrive: any, rc: any, libraryId: str
     const folderId = queue[cursor];
     if (visited.has(folderId)) continue;
     visited.add(folderId);
-    const listing: any = await gdrive.listFolder(folderId);
-    for (const item of listing.files || []) {
+    for await (const item of gdrive.iterateFolder(folderId)) {
       const fileId = item.shortcutDetails?.targetId || item.id;
       const mime = item.shortcutDetails?.targetMimeType || item.mimeType || "";
       if (mime === "application/vnd.google-apps.folder") {
@@ -118,22 +117,23 @@ async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, 
     const folderId = queue[queueIndex++];
     if (visited.has(folderId)) continue;
     visited.add(folderId);
-    const files: any[] = [];
-    for await (const item of gdrive.iterateFolder(folderId)) files.push(item);
-    const folders = files.filter((item: any) => (item.shortcutDetails?.targetMimeType || item.mimeType) === "application/vnd.google-apps.folder");
+    const folders: any[] = [];
     let directVideos = false;
-    for (const item of files) {
-      const mime = item.shortcutDetails?.targetMimeType || item.mimeType || "";
-      if (mime === "application/vnd.google-apps.folder") continue;
-      let candidateName = item.name || "";
-      try { candidateName = await rc.decryptFileName(candidateName); } catch (e) {}
-      if (mime.startsWith("video/") || /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(candidateName)) { directVideos = true; break; }
-    }
     let hasSeasonFolder = false;
-    for (const item of folders) {
-      let candidateName = item.name || "";
-      try { candidateName = await rc.decryptFileName(candidateName); } catch (e) {}
-      if (/^(?:S\d+|Season|Temporada)/i.test(candidateName)) { hasSeasonFolder = true; break; }
+    for await (const item of gdrive.iterateFolder(folderId)) {
+      const mime = item.shortcutDetails?.targetMimeType || item.mimeType || "";
+      if (mime === "application/vnd.google-apps.folder") {
+        folders.push(item);
+        let folderName = item.name || "";
+        try { folderName = await rc.decryptFileName(folderName); } catch (e) {}
+        if (/^(?:S\\d+|Season|Temporada)/i.test(folderName)) hasSeasonFolder = true;
+        continue;
+      }
+      if (!directVideos) {
+        let candidateName = item.name || "";
+        try { candidateName = await rc.decryptFileName(candidateName); } catch (e) {}
+        if (mime.startsWith("video/") || /\\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(candidateName)) directVideos = true;
+      }
     }
     const isSeries = folderId !== rootFolderId && (directVideos || hasSeasonFolder);
 
