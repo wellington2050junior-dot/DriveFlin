@@ -195,6 +195,32 @@ export async function runSync(env: any) {
       console.error("[sync] Falha na biblioteca", libraryName, err);
     }
   }
+  // Metadata enrichment remains best-effort and runs after durable folder work.
+  try {
+    const { searchTmdb, getTmdbDetails } = await import('./tmdb');
+    const missing = await env.DB.prepare("SELECT * FROM Items WHERE TmdbId IS NULL AND (Type='Movie' OR Type='Series') LIMIT 50").all();
+    for (const row of missing.results || []) {
+      const search = await searchTmdb(env.TMDB_API_KEY, row.Name, row.Type);
+      if (!search) {
+        await env.DB.prepare("UPDATE Items SET TmdbId='-1' WHERE Id=?").bind(row.Id).run();
+        continue;
+      }
+      const details = await getTmdbDetails(env.TMDB_API_KEY, search.id, row.Type);
+      if (!details) {
+        await env.DB.prepare("UPDATE Items SET TmdbId=?, Name=? WHERE Id=?").bind(search.id, search.title || row.Name, row.Id).run();
+        continue;
+      }
+      const mediaInfo = JSON.stringify({tmdb:{
+        id:details.id, title:details.title, overview:details.overview, tagline:details.tagline,
+        genres:details.genres, people:details.people, studios:details.studios, voteAverage:details.voteAverage,
+        releaseDate:details.releaseDate, posterPath:details.posterPath, backdropPath:details.backdropPath
+      }});
+      await env.DB.prepare("UPDATE Items SET TmdbId=?, PrimaryImageFileId=COALESCE(PrimaryImageFileId,?), BackdropImageFileId=COALESCE(BackdropImageFileId,?), Overview=COALESCE(Overview,?), Name=?, MediaInfo=? WHERE Id=?")
+        .bind(search.id, details.posterPath, details.backdropPath, details.overview, details.title || row.Name, mediaInfo, row.Id).run();
+    }
+  } catch (error) {
+    console.error("[sync] TMDB enrichment failed:", error);
+  }
   if (failures.length) throw new Error(`Sincronização incompleta: ${failures.join(" | ")}`);
   return {success:true, libraries:summary, totalIndexed:summary.reduce((n,x)=>n+x.indexed,0)};
 }
