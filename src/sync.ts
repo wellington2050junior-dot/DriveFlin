@@ -76,6 +76,38 @@ async function syncAllFilesInTree(env: any, gdrive: any, rc: any, libraryId: str
   if (pending.length) await env.DB.batch(pending);
 }
 
+// Discover series folders even when libraries contain arbitrary grouping folders (A-Z, genre, etc.).
+async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, rootFolderId: string, seenIds: string[]) {
+  const queue = [rootFolderId];
+  const visited = new Set<string>();
+  while (queue.length) {
+    const folderId = queue.shift()!;
+    if (visited.has(folderId)) continue;
+    visited.add(folderId);
+    const listing: any = await gdrive.listFolder(folderId);
+    const files = listing.files || [];
+    const folders = files.filter((item: any) => (item.shortcutDetails?.targetMimeType || item.mimeType) === "application/vnd.google-apps.folder");
+    const directVideos = files.some((item: any) => (item.shortcutDetails?.targetMimeType || item.mimeType) !== "application/vnd.google-apps.folder" && /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(item.name || ""));
+    const hasSeasonFolder = folders.some((item: any) => /^(?:S\d+|Season|Temporada)/i.test(item.name || ""));
+    const isSeries = folderId !== rootFolderId && (directVideos || hasSeasonFolder);
+
+    if (isSeries) {
+      const folderMeta = await gdrive.getFile(folderId);
+      let seriesName = folderMeta?.name || folderId;
+      try { seriesName = await rc.decryptFileName(seriesName); } catch (e) {}
+      const seriesId = `series_${folderId}`;
+      seenIds.push(seriesId);
+      await env.DB.prepare("INSERT INTO Items (Id, ParentId, LibraryId, Type, Name, FolderId, Uuid) VALUES (?, ?, ?, 'Series', ?, ?, ?) ON CONFLICT(Id) DO UPDATE SET Name=CASE WHEN Items.TmdbId IS NULL THEN excluded.Name ELSE Items.Name END, FolderId=excluded.FolderId, Uuid=excluded.Uuid").bind(seriesId, libraryId, libraryId, seriesName, folderId, toValidUuid(seriesId)).run();
+      await syncSeriesFolder(env, gdrive, rc, libraryId, seriesId, folderId, seenIds);
+      continue;
+    }
+    for (const child of folders) {
+      const childId = child.shortcutDetails?.targetId || child.id;
+      if (!visited.has(childId)) queue.push(childId);
+    }
+  }
+}
+
 export async function runSync(env: any) {
   const gdrive = new GoogleDrive(env);
   const rc = new Cipher('base32');
@@ -104,17 +136,7 @@ export async function runSync(env: any) {
       const seenIds: string[] = [];
 
       if (isTvLib) {
-        for (const seriesFolder of topList.files) {
-          if ((seriesFolder.shortcutDetails?.targetMimeType || seriesFolder.mimeType) !== "application/vnd.google-apps.folder") continue;
-          let seriesName = seriesFolder.name;
-          try { seriesName = await rc.decryptFileName(seriesFolder.name); } catch (e) {}
-          if (/^S\d+/i.test(seriesName) || /^Season/i.test(seriesName) || /^Temporada/i.test(seriesName)) continue;
-          const seriesFolderId = seriesFolder.shortcutDetails?.targetId || seriesFolder.id;
-          const seriesId = `series_${seriesFolderId}`;
-          seenIds.push(seriesId);
-          await env.DB.prepare("INSERT INTO Items (Id, ParentId, LibraryId, Type, Name, FolderId, Uuid) VALUES (?, ?, ?, 'Series', ?, ?, ?) ON CONFLICT(Id) DO UPDATE SET Name=CASE WHEN Items.TmdbId IS NULL THEN excluded.Name ELSE Items.Name END, FolderId=excluded.FolderId, Uuid=excluded.Uuid").bind(seriesId, libraryId, libraryId, seriesName, seriesFolderId, toValidUuid(seriesId)).run();
-          await syncSeriesFolder(env, gdrive, rc, libraryId, seriesId, seriesFolderId, seenIds).catch(err => console.error("Error syncing series " + seriesName + ":", err));
-        }
+        await syncTvLibrary(env, gdrive, rc, libraryId, libraryFolderId, seenIds);
       } else if (isMovieLib) {
         await syncAllFilesInTree(env, gdrive, rc, libraryId, libraryFolderId, seenIds, "Movie");
       } else if (isMusicLib) {
