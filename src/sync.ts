@@ -126,13 +126,13 @@ async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, 
         folders.push(item);
         let folderName = item.name || "";
         try { folderName = await rc.decryptFileName(folderName); } catch (e) {}
-        if (/^(?:S\\d+|Season|Temporada)/i.test(folderName)) hasSeasonFolder = true;
+        if (/^(?:S\d+|Season|Temporada)/i.test(folderName)) hasSeasonFolder = true;
         continue;
       }
       if (!directVideos) {
         let candidateName = item.name || "";
         try { candidateName = await rc.decryptFileName(candidateName); } catch (e) {}
-        if (mime.startsWith("video/") || /\\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(candidateName)) directVideos = true;
+        if (mime.startsWith("video/") || /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(candidateName)) directVideos = true;
       }
     }
     const isSeries = folderId !== rootFolderId && (directVideos || hasSeasonFolder);
