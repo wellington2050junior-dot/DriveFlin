@@ -7,7 +7,7 @@ const WALK_BATCH = 20;
 
 async function durableWalk(env: any, jobKey: string, rootId: string, visit: (folderId: string, enqueue: (id: string) => Promise<void>) => Promise<void>): Promise<boolean> {
   const db = env.DB;
-  await db.prepare("INSERT INTO SyncJobs (JobKey, Status, UpdatedAt) VALUES (?, 'running', unixepoch()) ON CONFLICT(JobKey) DO UPDATE SET Status=CASE WHEN SyncJobs.Status='completed' THEN 'running' ELSE SyncJobs.Status END, UpdatedAt=unixepoch()").bind(jobKey).run();
+  await db.prepare("INSERT INTO SyncJobs (JobKey, Status, UpdatedAt) VALUES (?, 'running', unixepoch()) ON CONFLICT(JobKey) DO UPDATE SET Status=CASE WHEN SyncJobs.Status='completed' AND SyncJobs.UpdatedAt < unixepoch()-21600 THEN 'running' ELSE SyncJobs.Status END, UpdatedAt=CASE WHEN SyncJobs.Status='completed' AND SyncJobs.UpdatedAt < unixepoch()-21600 THEN unixepoch() ELSE SyncJobs.UpdatedAt END").bind(jobKey).run();
   const job = await db.prepare("SELECT Status FROM SyncJobs WHERE JobKey=?").bind(jobKey).first();
   if (!job || job.Status === "running") {
     const count = await db.prepare("SELECT COUNT(*) AS n FROM SyncQueue WHERE JobKey=?").bind(jobKey).first();
