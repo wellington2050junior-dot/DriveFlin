@@ -46,6 +46,9 @@ type Bindings = {
 
 const app = new Hono<{ Bindings: Bindings; Variables: { auth: SessionUser | null } }>();
 
+// Rotas do gerenciador de plugins (protegidas pelo middleware admin /setup).
+registerPluginRoutes(app);
+
 // Ativar CORS para todos os apps web/mobile do Jellyfin
 app.use(
   "*",
@@ -177,6 +180,7 @@ function stripLegacyThemeImports(css: string): string {
   return String(css || "").replace(/@import\s+url\(\s*['"]?https:\/\/cdn\.jsdelivr\.net\/gh\/prayag17\/JellyFlix[^)]*\)\s*;?/gi, "");
 }
 import { oauthHtml } from "./oauth_page";
+import { registerPluginRoutes } from "./plugins";
 
 let schemaReady = false;
 async function ensureSchema(db: D1Database, env?: any) {
