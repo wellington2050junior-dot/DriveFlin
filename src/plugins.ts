@@ -63,7 +63,6 @@ export function registerPluginRoutes(app: any): void {
       db.prepare("SELECT * FROM PluginRepositories ORDER BY Name").all(),
     ]);
     const installedRows = installed.results || [];
-    const installedIds = new Set(installedRows.map((p: any) => p.Id));
     const installedById = new Map(installedRows.map((p: any) => [p.Id, p]));
     const catalogRows = catalog.results || [];
     const repoRows = repositories.results || [];
@@ -115,9 +114,13 @@ export function registerPluginRoutes(app: any): void {
     const url = safeManifestUrl(String(repo.Url));
     if (!url) return c.text("URL do repositório não é permitida.", 400);
     try {
-      const response = await fetch(url.toString(), { headers: { Accept: "application/json" }, redirect: "error" });
+      const response = await fetch(url.toString(), { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(10000) });
       if (!response.ok) throw new Error("HTTP " + response.status);
-      const data: any = await response.json();
+      const declaredLength = Number(response.headers.get("content-length") || 0);
+      if (declaredLength > 1_000_000) throw new Error("Manifesto excede 1 MB.");
+      const rawManifest = await response.text();
+      if (new TextEncoder().encode(rawManifest).byteLength > 1_000_000) throw new Error("Manifesto excede 1 MB.");
+      const data: any = JSON.parse(rawManifest);
       if (!Array.isArray(data.plugins) || data.plugins.length > 200) throw new Error("Manifesto inválido: esperado plugins[] com até 200 itens.");
       await db.prepare("DELETE FROM PluginCatalog WHERE RepositoryId = ?").bind(id).run();
       for (const p of data.plugins) {
