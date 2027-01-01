@@ -82,8 +82,9 @@ async function syncAllFilesInTree(env: any, gdrive: any, rc: any, libraryId: str
 async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, rootFolderId: string, seenIds: string[]) {
   const queue = [rootFolderId];
   const visited = new Set<string>();
-  while (queue.length) {
-    const folderId = queue.shift()!;
+  let queueIndex = 0;
+  while (queueIndex < queue.length) {
+    const folderId = queue[queueIndex++];
     if (visited.has(folderId)) continue;
     visited.add(folderId);
     const listing: any = await gdrive.listFolder(folderId);
