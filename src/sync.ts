@@ -217,6 +217,17 @@ async function syncMixedMediaTree(env: any, gdrive: any, rc: any, libraryId: str
 }
 
 async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, rootFolderId: string, seenIds: string[]) {
+  // Retoma primeiro as séries já descobertas em execuções anteriores.
+  // A fila raiz da biblioteca pode estar concluída enquanto temporadas/episódios ainda aguardam.
+  const activeSeries = await env.DB.prepare(
+    "SELECT JobKey FROM SyncJobs WHERE JobKey LIKE ? AND Status='running' ORDER BY UpdatedAt LIMIT 3"
+  ).bind(libraryId + ":Series:%").all();
+  const seriesPrefix = libraryId + ":Series:";
+  for (const row of activeSeries.results || []) {
+    const folderId = String(row.JobKey || "").slice(seriesPrefix.length);
+    if (!folderId) continue;
+    await syncSeriesFolder(env, gdrive, rc, libraryId, "series_" + folderId, folderId, seenIds);
+  }
   return durableWalk(env, `${libraryId}:TV`, rootFolderId, async (folderId, enqueue) => {
     const folders: any[] = [];
     let directVideos = false;
