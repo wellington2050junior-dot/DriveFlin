@@ -10,8 +10,8 @@ async function durableWalk(env: any, jobKey: string, rootId: string, visit: (fol
   await db.prepare("INSERT INTO SyncJobs (JobKey, Status, UpdatedAt) VALUES (?, 'running', unixepoch()) ON CONFLICT(JobKey) DO UPDATE SET Status=CASE WHEN SyncJobs.Status='completed' AND SyncJobs.UpdatedAt < unixepoch()-21600 THEN 'running' ELSE SyncJobs.Status END, UpdatedAt=CASE WHEN SyncJobs.Status='completed' AND SyncJobs.UpdatedAt < unixepoch()-21600 THEN unixepoch() ELSE SyncJobs.UpdatedAt END").bind(jobKey).run();
   const job = await db.prepare("SELECT Status FROM SyncJobs WHERE JobKey=?").bind(jobKey).first();
   if (!job || job.Status === "running") {
-    const count = await db.prepare("SELECT COUNT(*) AS n FROM SyncQueue WHERE JobKey=?").bind(jobKey).first();
-    if (!count?.n) await db.prepare("INSERT OR IGNORE INTO SyncQueue (JobKey, FolderId, Status, UpdatedAt) VALUES (?, ?, 'pending', unixepoch())").bind(jobKey, rootId).run();
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM SyncQueue WHERE JobKey=? AND Status IN ('pending','processing')").bind(jobKey).first();
+    if (!count?.n) { await db.prepare("DELETE FROM SyncQueue WHERE JobKey=?").bind(jobKey).run(); await db.prepare("INSERT OR IGNORE INTO SyncQueue (JobKey, FolderId, Status, UpdatedAt) VALUES (?, ?, 'pending', unixepoch())").bind(jobKey, rootId).run(); }
   }
   // Recover a folder left in processing by a terminated Worker invocation.
   await db.prepare("UPDATE SyncQueue SET Status='pending', UpdatedAt=unixepoch() WHERE JobKey=? AND Status='processing' AND UpdatedAt < unixepoch()-600").bind(jobKey).run();
@@ -27,14 +27,14 @@ async function durableWalk(env: any, jobKey: string, rootId: string, visit: (fol
     };
     try {
       await visit(folderId, enqueue);
-      await db.prepare("DELETE FROM SyncQueue WHERE JobKey=? AND FolderId=?").bind(jobKey, folderId).run();
+      await db.prepare("UPDATE SyncQueue SET Status='done', UpdatedAt=unixepoch() WHERE JobKey=? AND FolderId=?").bind(jobKey, folderId).run();
       await db.prepare("UPDATE SyncJobs SET UpdatedAt=unixepoch() WHERE JobKey=?").bind(jobKey).run();
     } catch (error) {
       await db.prepare("UPDATE SyncQueue SET Status='pending', UpdatedAt=unixepoch() WHERE JobKey=? AND FolderId=?").bind(jobKey, folderId).run();
       throw error;
     }
   }
-  const remaining = await db.prepare("SELECT COUNT(*) AS n FROM SyncQueue WHERE JobKey=?").bind(jobKey).first();
+  const remaining = await db.prepare("SELECT COUNT(*) AS n FROM SyncQueue WHERE JobKey=? AND Status IN ('pending','processing')").bind(jobKey).first();
   if (!remaining?.n) {
     await db.prepare("UPDATE SyncJobs SET Status='completed', UpdatedAt=unixepoch() WHERE JobKey=?").bind(jobKey).run();
     return true;
@@ -57,7 +57,7 @@ async function syncSeriesFolder(env: any, gdrive: any, rc: any, libraryId: strin
       let name = item.name || "";
       try { name = await rc.decryptFileName(name); } catch {}
       if (mime === FOLDER_MIME) {
-        const match = name.match(/(?:^|[^a-z])(?:S|Season\\s*|Temporada\\s*)(\\d+)/i);
+        const match = name.match(/(?:^|[^a-z])(?:S|Season\s*|Temporada\s*)(\d+)/i);
         const seasonNumber = match ? parseInt(match[1], 10) : current.seasonNumber;
         const seasonId = match ? `season_${fileId}` : current.seasonId;
         if (match) {
@@ -67,14 +67,14 @@ async function syncSeriesFolder(env: any, gdrive: any, rc: any, libraryId: strin
         queue.push({id:fileId, seasonId, seasonNumber});
         continue;
       }
-      if (!/\\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(name)) continue;
+      if (!/\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(name)) continue;
       if (current.seasonId === rootSeasonId) {
         seenIds.push(rootSeasonId);
         pending.push(env.DB.prepare("INSERT INTO Items (Id, ParentId, LibraryId, Type, Name, IndexNumber, FolderId, Uuid) VALUES (?, ?, ?, 'Season', 'Season 1', 1, ?, ?) ON CONFLICT(Id) DO UPDATE SET FolderId=excluded.FolderId, Uuid=excluded.Uuid").bind(rootSeasonId, seriesId, libraryId, seriesFolderId, toValidUuid(rootSeasonId)));
       }
       const rowId = `ep_${fileId}`;
       seenIds.push(rowId);
-      const ep = name.match(/(?:[Ss]\\d+)?\\s*[Ee](\\d+)|\\b\\d+x(\\d+)\\b|\\bEp[._\\s]*(\\d+)\\b|(?:^|\\D)(\\d{1,3})\\s*\\./i);
+      const ep = name.match(/(?:[Ss]\d+)?\s*[Ee](\d+)|\b\d+x(\d+)\b|\bEp[._\s]*(\d+)\b|(?:^|\D)(\d{1,3})\s*\./i);
       const epNumber = ep ? parseInt(ep[1] || ep[2] || ep[3] || ep[4], 10) : 1;
       pending.push(env.DB.prepare("INSERT INTO Items (Id, ParentId, LibraryId, Type, Name, IndexNumber, ParentIndexNumber, FileId, EncryptedName, Size, Uuid) VALUES (?, ?, ?, 'Episode', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(Id) DO UPDATE SET Name=CASE WHEN Items.TmdbId IS NULL THEN excluded.Name ELSE Items.Name END, IndexNumber=excluded.IndexNumber, ParentIndexNumber=excluded.ParentIndexNumber, FileId=excluded.FileId, EncryptedName=excluded.EncryptedName, Size=excluded.Size, Uuid=excluded.Uuid").bind(rowId, current.seasonId, libraryId, name, epNumber, current.seasonNumber, fileId, item.name, item.size || 0, toValidUuid(rowId)));
       if (pending.length >= 50) { await env.DB.batch(pending); pending = []; }
@@ -84,7 +84,7 @@ async function syncSeriesFolder(env: any, gdrive: any, rc: any, libraryId: strin
 }
 
 async function syncAllFilesInTree(env: any, gdrive: any, rc: any, libraryId: string, rootFolderId: string, seenIds: string[], kind: "Movie" | "Audio") {
-  const extensions = kind === "Movie" ? /\\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i : /\\.(mp3|flac|m4a|ogg|wav|aac)$/i;
+  const extensions = kind === "Movie" ? /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i : /\.(mp3|flac|m4a|ogg|wav|aac)$/i;
   const prefix = kind === "Movie" ? "movie_" : "audio_";
   return durableWalk(env, `${libraryId}:${kind}`, rootFolderId, async (folderId, enqueue) => {
     let pending: any[] = [];
@@ -105,8 +105,8 @@ async function syncAllFilesInTree(env: any, gdrive: any, rc: any, libraryId: str
 }
 
 async function syncMixedMediaTree(env: any, gdrive: any, rc: any, libraryId: string, rootFolderId: string, seenIds: string[]) {
-  const videoExt = /\\.(mp4|mkv|avi|webm|m4v|mov|wmv|mpeg|mpg|m2ts)$/i;
-  const audioExt = /\\.(mp3|flac|m4a|ogg|wav|aac|opus|wma)$/i;
+  const videoExt = /\.(mp4|mkv|avi|webm|m4v|mov|wmv|mpeg|mpg|m2ts)$/i;
+  const audioExt = /\.(mp3|flac|m4a|ogg|wav|aac|opus|wma)$/i;
   return durableWalk(env, `${libraryId}:Mixed`, rootFolderId, async (folderId, enqueue) => {
     let pending: any[] = [];
     for await (const item of gdrive.iterateFolder(folderId)) {
@@ -137,11 +137,11 @@ async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, 
         folders.push(item);
         let folderName = item.name || "";
         try { folderName = await rc.decryptFileName(folderName); } catch {}
-        if (/^(?:S\\d+|Season|Temporada)/i.test(folderName)) hasSeasonFolder = true;
+        if (/^(?:S\d+|Season|Temporada)/i.test(folderName)) hasSeasonFolder = true;
       } else {
         let name = item.name || "";
         try { name = await rc.decryptFileName(name); } catch {}
-        if (mime.startsWith("video/") || /\\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(name)) directVideos = true;
+        if (mime.startsWith("video/") || /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(name)) directVideos = true;
       }
     }
     const isSeries = folderId !== rootFolderId && (directVideos || hasSeasonFolder);
