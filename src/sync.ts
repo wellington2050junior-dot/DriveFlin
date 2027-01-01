@@ -13,8 +13,7 @@ async function syncSeriesFolder(env: any, gdrive: any, rc: any, libraryId: strin
     const current = queue[queueIndex++];
     if (visited.has(current.id)) continue;
     visited.add(current.id);
-    const listing: any = await gdrive.listFolder(current.id);
-    for (const item of (listing.files || [])) {
+    for await (const item of gdrive.iterateFolder(current.id)) {
       const fileId = item.shortcutDetails?.targetId || item.id;
       const mime = item.shortcutDetails?.targetMimeType || item.mimeType;
       let name = item.name;
@@ -58,8 +57,7 @@ async function syncAllFilesInTree(env: any, gdrive: any, rc: any, libraryId: str
     const folderId = queue[queueIndex++];
     if (visited.has(folderId)) continue;
     visited.add(folderId);
-    const listing: any = await gdrive.listFolder(folderId);
-    for (const item of (listing.files || [])) {
+    for await (const item of gdrive.iterateFolder(folderId)) {
       const fileId = item.shortcutDetails?.targetId || item.id;
       const mime = item.shortcutDetails?.targetMimeType || item.mimeType;
       if (mime === "application/vnd.google-apps.folder") {
@@ -120,8 +118,8 @@ async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, 
     const folderId = queue[queueIndex++];
     if (visited.has(folderId)) continue;
     visited.add(folderId);
-    const listing: any = await gdrive.listFolder(folderId);
-    const files = listing.files || [];
+    const files: any[] = [];
+    for await (const item of gdrive.iterateFolder(folderId)) files.push(item);
     const folders = files.filter((item: any) => (item.shortcutDetails?.targetMimeType || item.mimeType) === "application/vnd.google-apps.folder");
     let directVideos = false;
     for (const item of files) {
@@ -190,10 +188,8 @@ export async function runSync(env: any) {
         || /musica|música|audio|áudio/.test(normalizedName);
 
       // Verifica acesso e paginação da pasta-raiz antes de alterar o catálogo.
-      const topList: any = await gdrive.listFolder(libraryFolderId);
-      if (!topList || !Array.isArray(topList.files)) {
-        throw new Error("Google Drive não retornou uma listagem válida da pasta raiz");
-      }
+      // Confirma acesso à raiz sem materializar todas as páginas em memória.
+      for await (const _item of gdrive.iterateFolder(libraryFolderId)) break;
       const seenIds: string[] = [];
 
       if (isTvLib) {
