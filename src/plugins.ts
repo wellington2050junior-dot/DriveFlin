@@ -64,6 +64,7 @@ export function registerPluginRoutes(app: any): void {
     ]);
     const installedRows = installed.results || [];
     const installedIds = new Set(installedRows.map((p: any) => p.Id));
+    const installedById = new Map(installedRows.map((p: any) => [p.Id, p]));
     const catalogRows = catalog.results || [];
     const repoRows = repositories.results || [];
     const rows = installedRows.map((p: any) => `<tr>
@@ -73,7 +74,7 @@ export function registerPluginRoutes(app: any): void {
         <form method="POST" action="/setup/plugins/toggle"><input type="hidden" name="id" value="${esc(p.Id)}"><input type="hidden" name="enabled" value="${p.Enabled ? "0" : "1"}"><button>${p.Enabled ? "Desativar" : "Ativar"}</button></form>
         <form method="POST" action="/setup/plugins/uninstall" onsubmit="return confirm('Desinstalar este plugin?')"><input type="hidden" name="id" value="${esc(p.Id)}"><button class="danger">Remover</button></form>
       </td></tr>`).join("");
-    const catalogHtml = catalogRows.map((p: any) => `<tr><td><strong>${esc(p.Name)}</strong><small>${esc(p.Id)} · v${esc(p.Version)} · ${esc(p.Author || "Autor não informado")}</small></td><td>${esc(p.Description || "Sem descrição.")}</td><td><form method="POST" action="/setup/plugins/install"><input type="hidden" name="id" value="${esc(p.Id)}"><button ${installedIds.has(p.Id) ? "disabled" : ""}>${installedIds.has(p.Id) ? "Instalado" : "Instalar"}</button></form></td></tr>`).join("");
+    const catalogHtml = catalogRows.map((p: any) => { const installed: any = installedById.get(p.Id); const changed = !!installed && installed.Version !== p.Version; const action = installed ? (changed ? `<form method="POST" action="/setup/plugins/update"><input type="hidden" name="id" value="${esc(p.Id)}"><button>Atualizar para v${esc(p.Version)}</button></form>` : `<button disabled>Instalado · atualizado</button>`) : `<form method="POST" action="/setup/plugins/install"><input type="hidden" name="id" value="${esc(p.Id)}"><button>Instalar</button></form>`; return `<tr><td><strong>${esc(p.Name)}</strong><small>${esc(p.Id)} · v${esc(p.Version)} · ${esc(p.Author || "Autor não informado")}</small></td><td>${esc(p.Description || "Sem descrição.")}</td><td>${action}</td></tr>`; }).join("");
     const repoHtml = repoRows.map((r: any) => `<tr><td><strong>${esc(r.Name)}</strong><small>${esc(r.Url)}</small></td><td>${esc(r.Status || "pendente")}</td><td><form method="POST" action="/setup/plugins/refresh"><input type="hidden" name="id" value="${esc(r.Id)}"><button>Atualizar catálogo</button></form> <form method="POST" action="/setup/plugins/repository/remove"><input type="hidden" name="id" value="${esc(r.Id)}"><button class="danger">Remover</button></form></td></tr>`).join("");
     const html = `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plugins · DriveFlin</title>
     <style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;padding:24px;background:#090b14;color:#e8edf7;font:15px system-ui;line-height:1.5}main{max-width:1050px;margin:auto}a{color:#6bdcff}h1{margin:0 0 8px}h2{margin:30px 0 10px;font-size:1.15rem}.muted,small{color:#9fb0d0}small{display:block;font-size:.82rem;overflow-wrap:anywhere}.panel{border:1px solid #26304b;border-radius:12px;padding:16px;margin:14px 0;background:#101629}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:11px;border-bottom:1px solid #26304b;vertical-align:middle}th{color:#9fb0d0}form.inline,.actions{display:flex;gap:8px;flex-wrap:wrap}input{min-width:220px;max-width:100%;padding:10px;background:#090f20;border:1px solid #34405e;border-radius:8px;color:white}button{padding:9px 13px;border:0;border-radius:8px;background:#00d2ff;color:#04121a;font-weight:700;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}button.danger{background:transparent;color:#ff997c;border:1px solid #9c4a3b}.state{border:1px solid #59627a;border-radius:20px;padding:3px 9px}.state.on{color:#78e3ac;border-color:#39875c}@media(max-width:650px){body{padding:12px}.panel{overflow-x:auto}table{min-width:650px}form.inline input{width:100%}}</style><main>
@@ -142,6 +143,18 @@ export function registerPluginRoutes(app: any): void {
     if (!p) return c.text("Plugin não encontrado no catálogo.", 404);
     await db.prepare("INSERT OR REPLACE INTO InstalledPlugins (Id, Name, Version, Description, Author, Source, Enabled, Manifest) VALUES (?, ?, ?, ?, ?, ?, 1, ?)")
       .bind(p.Id, p.Name, p.Version, p.Description, p.Author, p.RepositoryId, p.Manifest).run();
+    return c.redirect("/setup/plugins");
+  });
+
+  app.post("/setup/plugins/update", async (c: any) => {
+    const db = c.env.DB; await ensurePluginTables(db);
+    const body = await c.req.parseBody(); const id = String(body.id || "");
+    const p: any = await db.prepare("SELECT * FROM PluginCatalog WHERE Id = ?").bind(id).first();
+    if (!p) return c.text("Plugin não encontrado no catálogo.", 404);
+    const installed: any = await db.prepare("SELECT Id FROM InstalledPlugins WHERE Id = ?").bind(id).first();
+    if (!installed) return c.text("Plugin ainda não está instalado.", 409);
+    await db.prepare("UPDATE InstalledPlugins SET Name = ?, Version = ?, Description = ?, Author = ?, Source = ?, Manifest = ?, UpdatedAt = CURRENT_TIMESTAMP WHERE Id = ?")
+      .bind(p.Name, p.Version, p.Description, p.Author, p.RepositoryId, p.Manifest, id).run();
     return c.redirect("/setup/plugins");
   });
 
