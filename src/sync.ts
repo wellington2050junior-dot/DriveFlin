@@ -8,8 +8,9 @@ async function syncSeriesFolder(env: any, gdrive: any, rc: any, libraryId: strin
   const queue: Array<{id:string; seasonId:string; seasonNumber:number}> = [{id:seriesFolderId, seasonId:rootSeasonId, seasonNumber:1}];
   const visited = new Set<string>();
   let pending: any[] = [];
-  while (queue.length) {
-    const current = queue.shift()!;
+  let queueIndex = 0;
+  while (queueIndex < queue.length) {
+    const current = queue[queueIndex++];
     if (visited.has(current.id)) continue;
     visited.add(current.id);
     const listing: any = await gdrive.listFolder(current.id);
@@ -52,8 +53,9 @@ async function syncAllFilesInTree(env: any, gdrive: any, rc: any, libraryId: str
   let pending: any[] = [];
   const extensions = kind === "Movie" ? /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i : /\.(mp3|flac|m4a|ogg|wav|aac)$/i;
   const prefix = kind === "Movie" ? "movie_" : "audio_";
-  while (queue.length) {
-    const folderId = queue.shift()!;
+  let queueIndex = 0;
+  while (queueIndex < queue.length) {
+    const folderId = queue[queueIndex++];
     if (visited.has(folderId)) continue;
     visited.add(folderId);
     const listing: any = await gdrive.listFolder(folderId);
