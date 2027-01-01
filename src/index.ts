@@ -46,8 +46,6 @@ type Bindings = {
 
 const app = new Hono<{ Bindings: Bindings; Variables: { auth: SessionUser | null } }>();
 
-// Rotas do gerenciador de plugins (protegidas pelo middleware admin /setup).
-registerPluginRoutes(app);
 
 // Ativar CORS para todos os apps web/mobile do Jellyfin
 app.use(
@@ -481,6 +479,9 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+// As rotas de plugins são registradas depois do middleware global de autenticação.
+registerPluginRoutes(app);
+
 // ROTAS DO GERADOR DE TOKEN OAUTH
 app.get("/oauth", (c) => c.html(oauthHtml));
 app.get("/token", (c) => c.html(oauthHtml));
@@ -663,6 +664,8 @@ app.get("/setup", async (c) => {
       <input type="text" name="folderId" placeholder="Google Drive Folder ID" aria-label="Google Drive Folder ID" required />
       <button type="submit">Add Library</button>
     </form>
+    <h2>Extensões</h2>
+    <p class="muted"><a href="/setup/plugins">Abrir Gerenciador de Plugins →</a></p>
     <h2>Sync</h2>
     <form class="row" method="POST" action="/sync"><button type="submit">Run Sync Now</button></form>
     <h2>Tema padrão do app</h2>
