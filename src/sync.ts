@@ -87,8 +87,20 @@ async function syncTvLibrary(env: any, gdrive: any, rc: any, libraryId: string, 
     const listing: any = await gdrive.listFolder(folderId);
     const files = listing.files || [];
     const folders = files.filter((item: any) => (item.shortcutDetails?.targetMimeType || item.mimeType) === "application/vnd.google-apps.folder");
-    const directVideos = files.some((item: any) => (item.shortcutDetails?.targetMimeType || item.mimeType) !== "application/vnd.google-apps.folder" && /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(item.name || ""));
-    const hasSeasonFolder = folders.some((item: any) => /^(?:S\d+|Season|Temporada)/i.test(item.name || ""));
+    let directVideos = false;
+    for (const item of files) {
+      const mime = item.shortcutDetails?.targetMimeType || item.mimeType || "";
+      if (mime === "application/vnd.google-apps.folder") continue;
+      let candidateName = item.name || "";
+      try { candidateName = await rc.decryptFileName(candidateName); } catch (e) {}
+      if (mime.startsWith("video/") || /\.(mp4|mkv|avi|webm|m4v|mov|wmv)$/i.test(candidateName)) { directVideos = true; break; }
+    }
+    let hasSeasonFolder = false;
+    for (const item of folders) {
+      let candidateName = item.name || "";
+      try { candidateName = await rc.decryptFileName(candidateName); } catch (e) {}
+      if (/^(?:S\d+|Season|Temporada)/i.test(candidateName)) { hasSeasonFolder = true; break; }
+    }
     const isSeries = folderId !== rootFolderId && (directVideos || hasSeasonFolder);
 
     if (isSeries) {
