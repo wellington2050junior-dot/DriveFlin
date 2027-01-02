@@ -177,6 +177,13 @@ let SERVER_ID = LEGACY_SERVER_ID;
 const DEFAULT_ADMIN_ID = "ee09da3140518fedd8b0f27b8b59bafb";
 const DEFAULT_SESSION_ID = "7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d";
 
+/** Formato UUID canônico exigido pelos clientes Jellyfin/Kotlin. Mantém os IDs internos do D1 inalterados. */
+function formatUuid(value: string): string {
+  const hex = String(value || "").replace(/-/g, "").toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(hex)) return value;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function toValidUuid(str: string | null | undefined): string {
   if (!str) return DEFAULT_ADMIN_ID;
   const s = str.trim();
@@ -1262,13 +1269,22 @@ app.get("/Channels", (c) => c.json({ Items: [], TotalRecordCount: 0 }));
 app.get("/Channels/Features", (c) => c.json({ Items: [] }));
 
 const defaultUserConfig = {
-  CastReceiverId: "F007D354",
+  AudioLanguagePreference: null,
   PlayDefaultAudioTrack: true,
   SubtitleLanguagePreference: "por",
   DisplayMissingEpisodes: false,
-  EnableNextEpisodeAutoPlay: true,
+  GroupedFolders: [],
+  SubtitleMode: "Default",
+  DisplayCollectionsView: false,
+  EnableLocalPassword: false,
+  OrderedViews: [],
+  LatestItemsExcludes: [],
+  MyMediaExcludes: [],
+  HidePlayedInLatest: false,
   RememberAudioSelections: true,
   RememberSubtitleSelections: true,
+  EnableNextEpisodeAutoPlay: true,
+  CastReceiverId: "F007D354",
 };
 
 const defaultPolicy = {
@@ -1317,7 +1333,7 @@ function userDto(u: any, extra: any = {}): any {
   return {
     Name: u.Name,
     ServerId: SERVER_ID,
-    Id: toValidUuid(u.Id),
+    Id: formatUuid(toValidUuid(u.Id)),
     HasPassword: !!u.Password,
     HasConfiguredPassword: !!u.Password,
     HasConfiguredEasyPassword: false,
@@ -1356,7 +1372,7 @@ const handlePublicUsers = async (c: any) => {
         })
         .map((u: any) => ({
           Name: u.Name,
-          Id: toValidUuid(u.Id),
+          Id: formatUuid(toValidUuid(u.Id)),
           ServerId: SERVER_ID,
           HasPassword: !!u.Password,
           HasConfiguredPassword: !!u.Password,
@@ -1510,7 +1526,7 @@ async function handleAuth(c: any) {
       RemoteEndPoint: ip,
       PlayableMediaTypes: ["Audio", "Video"],
       Id: toValidUuid("session_" + token),
-      UserId: userId,
+      UserId: formatUuid(userId),
       UserName: user.Name,
       Client: info.client || "Jellyfin Client",
       LastActivityDate: now,
